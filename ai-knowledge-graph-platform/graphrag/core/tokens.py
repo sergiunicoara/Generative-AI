@@ -81,13 +81,4 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(text) // _CHARS_PER_TOKEN)
 
 
-def uses_exact_tokenizer() -> bool:
-    """True when counts come from tiktoken rather than the char heuristic.
-
-    Exposed so a report can state which of the two it is showing instead of
-    presenting a heuristic as a measurement.
-    """
-    return _get_encoding() is not None
-
-
-__all__ = ["estimate_tokens", "uses_exact_tokenizer"]
+__all__ = ["estimate_tokens"]

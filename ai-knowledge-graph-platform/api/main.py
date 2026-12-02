@@ -15,7 +15,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from api.limiter import limiter
 from api.request_limits import RequestBodyLimitMiddleware
-from api.routes import agent, auth, ingest, query, search, evaluation, kpis, corrections, kg_features, demo, context_graph, business, skills, wellknown, enterprise, energy_demo, iatf_audit, knowledge, graphql_api
+from api.routes import agent, auth, ingest, query, search, evaluation, kpis, corrections, demo, context_graph, business, skills, wellknown, enterprise, energy_demo, iatf_audit, knowledge, graphql_api
+from api.routes.kg.router import router as kg_router
 from graphrag.core.config import get_settings, is_dev_env
 
 log = structlog.get_logger(__name__)
@@ -226,7 +227,7 @@ app.include_router(evaluation.router,  prefix="/evaluation",  tags=["Evaluation"
                    dependencies=[Depends(require_scope("read"))])
 app.include_router(kpis.router,        prefix="/kpis",        tags=["KPIs"])
 app.include_router(corrections.router, prefix="/corrections", tags=["Corrections"])
-app.include_router(kg_features.router, prefix="/kg",          tags=["KG Features"])
+app.include_router(kg_router,          prefix="/kg",          tags=["KG Features"])
 app.include_router(agent.router,       prefix="/agent",       tags=["Agent Tools"])
 app.include_router(skills.router)
 app.include_router(knowledge.router)

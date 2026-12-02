@@ -285,29 +285,6 @@ class Community(BaseModel):
     tenant: str = "default"
 
 
-class CanonicalPart(BaseModel):
-    """Single source of truth for a shared component used in multiple places."""
-    part_number: str
-    name: str
-    description: str = ""
-    spec_revision: str = ""
-    material: str = ""
-    supplier: str = ""
-    embedding: list[float] = Field(default_factory=list)
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-class AliasEntry(BaseModel):
-    """Raw name → canonical entity mapping for the alias registry."""
-    id: str = Field(default_factory=lambda: str(uuid4()))
-    raw_value: str       # alternative name as seen in documents
-    normalized: str      # lowercased, stripped, punctuation removed
-    canonical_name: str
-    canonical_type: str
-    source_doc_id: str = ""
-    confidence: float = 1.0
-
-
 class ChangeLog(BaseModel):
     """Audit trail entry for every graph mutation."""
     id: str = Field(default_factory=lambda: str(uuid4()))
@@ -322,27 +299,6 @@ class ChangeLog(BaseModel):
 
 
 # ── Knowledge graph extension models ──────────────────────────────────────────
-
-class NegativeRelation(BaseModel):
-    """
-    Asserts that a relation does NOT hold between two entities.
-
-    Stored as a NEGATIVE_RELATES_TO edge with the same provenance model as
-    Relation (source_doc_ids accumulation, confidence, valid_from/valid_to).
-    """
-    id: str = Field(default_factory=lambda: str(uuid4()))
-    source_entity_name: str
-    source_entity_type: str
-    target_entity_name: str
-    target_entity_type: str
-    relation: str
-    confidence: float = 1.0
-    source_doc_id: str = ""
-    valid_from: datetime | None = None
-    valid_to: datetime | None = None
-    tenant: str = "default"
-    asserted_by: str = "system"
-
 
 class Statement(BaseModel):
     """

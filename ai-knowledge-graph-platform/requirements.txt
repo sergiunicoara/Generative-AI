@@ -72,8 +72,6 @@ opentelemetry-exporter-otlp-proto-http>=1.27.0
 prometheus-client>=0.20.0
 prometheus-fastapi-instrumentator>=7.0.0
 
-# ── Resilience ─────────────────────────────────────────────────────────────────
-tenacity>=8.3.0
 
 # ── WSGI→ASGI bridge (admin dashboard under FastAPI) ──────────────────────────
 a2wsgi>=1.10.0

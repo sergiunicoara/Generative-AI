@@ -101,11 +101,7 @@ def dumps_prefixes(prefixes: dict[str, str]) -> str:
     return json.dumps(prefixes, sort_keys=True)
 
 
-def loads_prefixes(payload: str) -> dict[str, str]:
-    return json.loads(payload) if payload else {}
-
-
 __all__ = [
     "blob_path", "canonical_bytes", "content_hash", "dumps_prefixes",
-    "loads_prefixes", "prefixes_of", "read_graph", "write_graph",
+    "prefixes_of", "read_graph", "write_graph",
 ]

@@ -6,7 +6,6 @@ pydantic-settings>=2.14.2
 pyyaml>=6.0.1
 python-dotenv>=1.0.0
 structlog>=24.2.0
-tenacity>=8.3.0
 aio-pika>=9.4.0
 sqlalchemy>=2.0.30
 aiosqlite>=0.20.0

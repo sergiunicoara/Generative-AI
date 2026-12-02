@@ -101,15 +101,6 @@ class CorrectionType(StrEnum):
     RETRACTION = "retraction"
 
 
-class CGPrecedent(BaseModel):
-    decision_id: str
-    tenant: str
-    policy_version_id: str | None = None
-    score: float = Field(ge=0.0, le=1.0)
-    compatible: bool
-    rationale: str
-
-
 class ContextChange(BaseModel):
     tenant: str
     change_type: str

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from api.auth.dependencies import get_tenant
+from api.auth.dependencies import get_current_user, get_tenant, require_scope
 from graphrag.business_matrix.kpi_tracker import KPITracker
 from graphrag.evaluation.retrieval_trajectory import (
     RetrievalStageEvaluationRequest,
@@ -11,7 +11,9 @@ from graphrag.evaluation.retrieval_trajectory import (
     evaluate_retrieval_trajectory,
 )
 
-router = APIRouter()
+# The same gate as /kpis: /summary returns the same aggregate platform telemetry, so authentication alone is not
+# enough -- a token (for example a machine client issued a narrow scope set) must carry "read".
+router = APIRouter(dependencies=[Depends(get_current_user), Depends(require_scope("read"))])
 
 
 @router.get("/summary")

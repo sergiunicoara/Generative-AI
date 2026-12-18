@@ -32,7 +32,7 @@ def test_all_retrieval_prompts_isolate_untrusted_context() -> None:
     # before interpolating it, rather than building its own unescaped prompt.
     hybrid_source = (ROOT / "graphrag/retrieval/hybrid_retriever.py").read_text(encoding="utf-8")
     assert "answer_prompt(" in hybrid_source
-    assert "escape_prompt_data(context)" in hybrid_source
+    assert "escape_prompt_data(sanitize_untrusted(context))" in hybrid_source
 
     agentic_source = (ROOT / "graphrag/retrieval/agentic_retriever.py").read_text(encoding="utf-8")
     assert "untrusted source data" in agentic_source

@@ -16,6 +16,8 @@ import re
 from statistics import mean
 from typing import Any
 
+from graphrag.retrieval.evidence_level import assess_evidence_level, describe_contradictions
+
 _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-./]{2,}")
 _STOP = {"the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "which", "what",
          "have", "has", "not", "but", "its", "their", "there", "been", "also", "into", "than",
@@ -79,6 +81,7 @@ def build_explanation(
     fallback: dict,
     acl_enforced: bool,
     router_policy: str = "observe",
+    conflicts: list[dict] | None = None,
 ) -> dict[str, Any]:
     chunks = list(local_results.get("chunks") or [])
     cited_labels = set(citations or [])
@@ -165,6 +168,22 @@ def build_explanation(
         limitations.append({"code": "schema_unregistered",
                             "message": "No registered schema version was active for this tenant."})
 
+    # ── contradictions and evidence level ────────────────────────────────────
+    # Conflicts come from the graph without an ACL predicate, so under access control they are withheld,
+    # like the graph paths above, and only the evidence level (built from filtered evidence) is reported.
+    contradictions: list[dict] = []
+    if conflicts and acl_enforced:
+        limitations.append({"code": "contradictions_withheld",
+                            "message": "Open conflicts exist but are not shown under access control."})
+    elif conflicts:
+        contradictions = describe_contradictions(conflicts, evidence_items)
+        limitations.append({
+            "code": "open_contradictions",
+            "message": f"{len(contradictions)} open conflict(s) touch this answer: "
+                       + "; ".join(f"{c['status']}" for c in contradictions[:5]),
+        })
+    evidence_level = assess_evidence_level(evidence_items, contested=bool(conflicts))
+
     # ── insufficient context ─────────────────────────────────────────────────
     insufficient = None
     if sufficiency and not sufficiency.get("sufficient", True):
@@ -223,5 +242,7 @@ def build_explanation(
         "schema_version": schema_version,
         "fallback": {"triggered": bool(fallback.get("triggered")), "reason": fallback.get("reason")},
         "insufficient_context": insufficient,
+        "evidence_level": evidence_level,
+        "contradictions": contradictions,
         "limitations": limitations,
     }

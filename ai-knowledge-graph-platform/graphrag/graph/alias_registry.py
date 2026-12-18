@@ -184,6 +184,33 @@ def _normalize_ro(text: str) -> str:
     return " ".join(_stem_ro_token(t) for t in _normalize(text).split(" ") if t)
 
 
+# ── Clause / section / article references across Romanian and English ────────
+# "clauza 8.5.1" and "clause 8.5.1" name the same unit of a standard, but a character ratio scores them
+# 83 (below the auto-merge threshold), so they would only reach review. Cross-language *words* cannot be
+# matched this way ("furnizor" vs "supplier" share nothing), but a reference of the form <unit word> <number>
+# can: only the unit word differs, and the number is the identity. Each unit family is kept apart, because
+# "article 5" and "section 5" of a regulation are different things and must never merge.
+_REFERENCE_UNITS = {
+    "clauza": "clause", "clauze": "clause", "clause": "clause", "cl": "clause",
+    "sectiunea": "section", "sectiune": "section", "section": "section", "sec": "section",
+    "articolul": "article", "articol": "article", "article": "article", "art": "article",
+}
+_REFERENCE = re.compile(
+    r"^\s*(clauza|clauze|clause|cl|sectiunea|sectiune|section|sec|articolul|articol|article|art)\.?\s*"
+    r"(\d+(?:[.\s]+\d+)*)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _reference_key(text: str) -> str | None:
+    """Canonical ``"<unit> <n.n.n>"`` for a clause/section/article reference, or None for anything else."""
+    match = _REFERENCE.match(text or "")
+    if not match:
+        return None
+    number = ".".join(re.findall(r"\d+", match.group(2)))
+    return f"{_REFERENCE_UNITS[match.group(1).lower()]} {number}"
+
+
 # ── Lexical guards for the fuzzy tier ────────────────────────────────────────
 # A character ratio cannot tell "Boeing 737-800" from "Boeing 747-800" or
 # "Halvorsen Grid Services" from "Halvorsen Rail Services": one token differs
@@ -352,6 +379,9 @@ class AliasRegistry:
         # Romanian-noun-stem fallback table — see _normalize_ro(). First-wins
         # (setdefault) so the earliest-seen canonical for a given stem wins.
         self._stemmed: dict[str, tuple[str, str]] = {}
+        # reference key -> canonical, or None when two canonicals share it (ambiguous, never resolved).
+        self._references: dict[str, tuple[str, str] | None] = {}
+        self._references_size = -1
         self._loaded = False
 
         from graphrag.core.config import get_settings
@@ -515,6 +545,14 @@ class AliasRegistry:
             log.debug("alias_registry.stem_match", raw=raw_name,
                       canonical=self._stemmed[stem_key][0])
             return _match(self._stemmed[stem_key], "exact")
+
+        # 1d. Clause / section / article reference, Romanian or English ("clauza 8.5.1" == "clause 8.5.1")
+        reference = _reference_key(raw_name)
+        if reference:
+            hit = self._reference_lookup().get(reference)
+            if hit:
+                log.debug("alias_registry.reference_match", raw=raw_name, canonical=hit[0])
+                return _match(hit, "exact")
 
         # 2. Fuzzy match (optional, requires rapidfuzz).  Candidate selection
         # uses only a score upper bound derived from string lengths, therefore
@@ -716,6 +754,21 @@ class AliasRegistry:
             bucket = self._by_initials.setdefault(initials, [])
             if key not in bucket:
                 bucket.append(key)
+
+    def _reference_lookup(self) -> dict[str, tuple[str, str] | None]:
+        """Index of reference keys, rebuilt lazily when the registry grows (same pattern as the fuzzy index)."""
+        if self._references_size != len(self._exact):
+            index: dict[str, tuple[str, str] | None] = {}
+            for stored_key, canonical in self._exact.items():
+                ref = _reference_key(stored_key)
+                if ref is None:
+                    continue
+                if ref in index and index[ref] != canonical:
+                    index[ref] = None          # two different entities share this reference: do not guess
+                else:
+                    index.setdefault(ref, canonical)
+            self._references, self._references_size = index, len(self._exact)
+        return self._references
 
     def _index_fuzzy_key(self, key: str) -> None:
         """Add a newly registered key without rebuilding the whole index."""

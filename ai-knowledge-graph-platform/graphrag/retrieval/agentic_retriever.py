@@ -21,7 +21,7 @@ from graphrag.graph.neo4j_client import get_neo4j
 from graphrag.core.llm_client import get_fast_llm, get_llm
 from graphrag.core.llm_utils import normalize_dashes
 from graphrag.core.models import CitationEvidence, QueryResult, RetrievalStep
-from graphrag.core.prompt_security import escape_prompt_data
+from graphrag.core.prompt_security import escape_prompt_data, sanitize_untrusted
 from graphrag.retrieval.local_search import LocalSearch
 from graphrag.retrieval.context_builder import ContextBuilder
 from graphrag.retrieval.claim_verifier import ClaimVerifier
@@ -210,7 +210,7 @@ class AgenticRetriever:
             reasoning = await self._reason(
                 _REASONING_PROMPT.format(
                     question=question,
-                    context=escape_prompt_data(current_context or "(no context yet)"),
+                    context=escape_prompt_data(sanitize_untrusted(current_context or "(no context yet)")),
                 )
             )
 
@@ -336,7 +336,7 @@ class AgenticRetriever:
         final_context = "\n\n---\n\n".join(context_sections)
         final_answer = await self._synthesize(
             answer_prompt(cfg).format(
-                context=escape_prompt_data(final_context),
+                context=escape_prompt_data(sanitize_untrusted(final_context)),
                 question=question,
             )
         )

@@ -16,7 +16,7 @@ from graphrag.core.llm_utils import normalize_dashes
 from graphrag.core.models import QueryResult, RetrievalStep
 from graphrag.enterprise.access import acl_epoch
 from graphrag.enterprise.models import AccessContext
-from graphrag.core.prompt_security import escape_prompt_data
+from graphrag.core.prompt_security import escape_prompt_data, sanitize_untrusted
 from graphrag.context_graph.models import (
     AgentRun, Case, CGEpisode, ConditionOperator, ContextManifest, Decision,
     DecisionOption, DecisionTrace, EpisodeRole, OptionDisposition,
@@ -957,7 +957,7 @@ class HybridRetriever:
             else:
                 answer = await get_llm().generate(
                     answer_prompt(prompt_cfg).format(
-                        context=escape_prompt_data(context),
+                        context=escape_prompt_data(sanitize_untrusted(context)),
                         question=question,
                     ),
                 ) or "Insufficient context to answer this question."
@@ -1108,7 +1108,7 @@ class HybridRetriever:
                     evidence=result.evidence, citations=result.citations,
                     sufficiency=sufficiency.as_dict(), schema_version=schema_version,
                     fallback={"triggered": True, "reason": fallback_reason},
-                    acl_enforced=acl_enforced, router_policy=router_policy,
+                    acl_enforced=acl_enforced, router_policy=router_policy, conflicts=conflicts,
                 )
                 result.confidence = result.explanation["confidence"]
                 _record_answer_grounding(result)
@@ -1214,7 +1214,7 @@ class HybridRetriever:
                 evidence=result.evidence, citations=result.citations,
                 sufficiency=result.retrieval_sufficiency, schema_version=schema_version,
                 fallback={"triggered": False, "reason": None},
-                acl_enforced=acl_enforced, router_policy=router_policy,
+                acl_enforced=acl_enforced, router_policy=router_policy, conflicts=conflicts,
             )
             result.confidence = result.explanation["confidence"]
             _record_answer_grounding(result)

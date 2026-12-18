@@ -26,7 +26,7 @@ from graphrag.core.config import get_settings, resolve_tenant_config
 from graphrag.core.llm_client import get_generation_route, get_llm
 from graphrag.core.llm_utils import normalize_dashes
 from graphrag.core.models import QueryResult
-from graphrag.core.prompt_security import escape_prompt_data
+from graphrag.core.prompt_security import escape_prompt_data, sanitize_untrusted
 from graphrag.graph.neo4j_client import get_neo4j
 from graphrag.observability.correlation import tenant_context
 from graphrag.retrieval.answer_policy import answer_prompt
@@ -148,7 +148,8 @@ async def answer_full_context(question: str, corpus: Corpus, *, tenant: str,
     cfg = resolve_tenant_config(get_settings().retrieval, tenant)
     if citation_instruction:
         cfg = {**cfg, "eval_citation_instruction": citation_instruction}
-    prompt = answer_prompt(cfg).format(context=escape_prompt_data(corpus.context), question=question)
+    prompt = answer_prompt(cfg).format(
+        context=escape_prompt_data(sanitize_untrusted(corpus.context)), question=question)
     answer = normalize_dashes(await get_llm().generate(prompt) or "Insufficient context to answer this question.")
     return QueryResult(
         question=question, answer=answer, contexts=list(corpus.contexts),

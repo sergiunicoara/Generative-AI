@@ -18,6 +18,18 @@ cypher() {
   docker exec scg_neo4j cypher-shell -u neo4j -p scg_dev_local "$1"
 }
 
+# `docker compose up -d` returns before Neo4j accepts Bolt connections (plugin
+# loading can take ~90s on a fresh runner), so wait as backup/restore do.
+echo "== Step 0: wait for neo4j =="
+for i in $(seq 1 90); do
+  cypher "RETURN 1" > /dev/null 2>&1 && break
+  if [ "$i" = 90 ]; then
+    echo "neo4j did not become reachable within 180s -- check docker logs scg_neo4j" >&2
+    exit 1
+  fi
+  sleep 2
+done
+
 echo "== Step 1: write a marker node (${MARKER_ID}) =="
 cypher "CREATE (:BackupVerifyMarker {id: '${MARKER_ID}', created_at: datetime()})"
 cypher "MATCH (m:BackupVerifyMarker {id: '${MARKER_ID}'}) RETURN m.id" | grep -q "$MARKER_ID"

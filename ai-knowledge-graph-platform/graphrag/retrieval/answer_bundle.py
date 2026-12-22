@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+from graphrag.retrieval.evidence_level import document_aliases, document_key, group_documents
 
 BUNDLE_VERSION = "answer-bundle/1"
 DIGEST_ALGORITHM = "sha256"
@@ -40,6 +41,7 @@ def _evidence_view(item: dict[str, Any]) -> dict[str, Any]:
         "id": item.get("id"),
         "source": item.get("source"),
         "document_id": item.get("document_id"),
+        "document_name": item.get("document_name"),
         "cited": bool(item.get("cited")),
         "current": item.get("current"),
         "authority_level": trust.get("authority_level"),
@@ -81,6 +83,8 @@ def build_answer_bundle(
         "evidence_bundle": evidence_bundle or {},
         "limitations": [lim.get("code") for lim in explanation.get("limitations") or [] if lim.get("code")],
     }
+    # Reduce to plain JSON types first (datetimes, tuples), so what is hashed is exactly what gets written.
+    body = json.loads(_canonical(body))
     return {**body, "digest_algorithm": DIGEST_ALGORITHM, "digest": _digest(body)}
 
 
@@ -113,12 +117,6 @@ def read_answer_bundle(path: str | Path) -> dict[str, Any]:
 
 # ── Reports over a set of bundles (offline, no model, no database) ───────────
 
-_EXT = re.compile(r"\.(txt|pdf|md|docx?|html?)$", re.I)
-
-
-def _document_key(value: Any) -> str:
-    return _EXT.sub("", str(value or "").strip()).casefold()
-
 
 def summarize_bundles(bundles: list[dict[str, Any]]) -> dict[str, Any]:
     """Aggregate answer quality over stored bundles, including the unsupported-statement rate.
@@ -131,7 +129,7 @@ def summarize_bundles(bundles: list[dict[str, Any]]) -> dict[str, Any]:
     unsupported = sum(len((b.get("grounding") or {}).get("unsupported_statements") or []) for b in bundles)
     levels = Counter(((b.get("evidence_level") or {}).get("level") or "unknown") for b in bundles)
     contradiction_status = Counter(
-        c.get("status") for b in bundles for c in (b.get("contradictions") or []) if c.get("status"))
+        c.get("status") for b in bundles for c in _affecting(b) if c.get("status"))
     return {
         "answers": len(bundles),
         "intact": sum(1 for b in bundles if verify_answer_bundle(b)),
@@ -141,35 +139,74 @@ def summarize_bundles(bundles: list[dict[str, Any]]) -> dict[str, Any]:
         "answers_with_unsupported_statements": sum(
             1 for b in bundles if (b.get("grounding") or {}).get("unsupported_statements")),
         "evidence_levels": dict(sorted(levels.items())),
-        "answers_with_contradictions": sum(1 for b in bundles if b.get("contradictions")),
+        "answers_with_contradictions": sum(1 for b in bundles if _affecting(b)),
         "contradiction_status": dict(sorted(contradiction_status.items())),
     }
+
+
+def _affecting(bundle: dict[str, Any]) -> list[dict[str, Any]]:
+    return [c for c in bundle.get("contradictions") or [] if c.get("affects_answer", True)]
+
+
+def _entity_keys(bundle: dict[str, Any]) -> set[str]:
+    """Names that appear in citations because they are graph entities, not documents."""
+    retrieved = bundle.get("evidence_bundle") or {}
+    names = list(retrieved.get("entity_ids") or [])
+    for edge in retrieved.get("graph_edges") or []:
+        parts = str(edge).split("|")
+        if len(parts) == 3:
+            names += [parts[0], parts[2]]
+    return {document_key(n) for n in names}
 
 
 def answers_affected_by(bundles: list[dict[str, Any]], document_ids: list[str]) -> list[dict[str, Any]]:
     """Which stored answers relied on documents that are being superseded, withdrawn or amended?
 
     A read-only "what changes if...?" over past answers: nothing is written, so no transaction or rollback is
-    needed. ``loses_all_support`` marks answers whose every cited document is among the changed ones.
+    needed. A document may be named by id or by filename. ``loses_all_support`` is True when every cited
+    document is among the changed ones, False when an unchanged one remains, and None when it cannot be told
+    (no passage matched a citation, or a citation names something that is neither a retrieved document nor a
+    graph entity, such as a document cited through a community summary).
     """
-    changed = {_document_key(d) for d in document_ids if d}
+    changed = {document_key(d) for d in document_ids if d}
     affected: list[dict[str, Any]] = []
     for bundle in bundles:
-        cited = {_document_key(e.get("document_id") or e.get("source"))
-                 for e in bundle.get("evidence") or [] if e.get("cited")}
-        cited |= {_document_key(c) for c in bundle.get("citations") or []}
-        cited.discard("")
-        hit = sorted(cited & changed)
-        if hit:
-            affected.append({
-                "question": bundle.get("question"),
-                "digest": bundle.get("digest"),
-                "changed_documents_cited": hit,
-                "other_documents_cited": sorted(cited - changed),
-                "loses_all_support": cited <= changed,
-                "evidence_level": (bundle.get("evidence_level") or {}).get("level"),
-            })
+        evidence = bundle.get("evidence") or []
+        cited = [e for e in evidence if e.get("cited")]
+        citations = {document_key(c) for c in bundle.get("citations") or []} - {""}
+        groups = group_documents(cited or evidence)
+        hits = [(aliases, members) for aliases, members in groups if aliases & changed]
+        hit_aliases = {a for aliases, _ in hits for a in aliases}
+        cited_only = (citations & changed) - hit_aliases
+        if not hits and not cited_only:
+            continue
+
+        others = [members for aliases, members in groups if not aliases & changed] if cited else []
+        known = {a for e in evidence for a in document_aliases(e)} | {document_key(e.get("id")) for e in evidence}
+        unexplained = citations - known - _entity_keys(bundle) - changed
+        if others:
+            loses = False
+        elif cited and not unexplained:
+            loses = True
+        else:
+            loses = None
+        affected.append({
+            "question": bundle.get("question"),
+            "digest": bundle.get("digest"),
+            "changed_documents_cited": sorted({_name(m) for _, m in hits} | cited_only),
+            "other_documents_cited": sorted(_name(m) for m in others),
+            "loses_all_support": loses,
+            "evidence_level": (bundle.get("evidence_level") or {}).get("level"),
+        })
     return affected
+
+
+def _name(members: list[dict[str, Any]]) -> str:
+    for field in ("document_name", "source", "document_id"):
+        for item in members:
+            if item.get(field) and item.get(field) != item.get("id"):
+                return document_key(item[field])
+    return ""
 
 
 __all__ = [

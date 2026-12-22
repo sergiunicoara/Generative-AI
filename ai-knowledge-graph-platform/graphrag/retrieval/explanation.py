@@ -16,7 +16,10 @@ import re
 from statistics import mean
 from typing import Any
 
-from graphrag.retrieval.evidence_level import assess_evidence_level, describe_contradictions
+from graphrag.retrieval.conflict_relevance import filter_relevant_conflicts
+from graphrag.retrieval.evidence_level import (
+    assess_evidence_level, describe_contradictions, document_key, not_assessed,
+)
 
 _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-./]{2,}")
 _STOP = {"the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "which", "what",
@@ -82,9 +85,11 @@ def build_explanation(
     acl_enforced: bool,
     router_policy: str = "observe",
     conflicts: list[dict] | None = None,
+    question: str = "",
 ) -> dict[str, Any]:
     chunks = list(local_results.get("chunks") or [])
-    cited_labels = set(citations or [])
+    # Compared without extension or case: citations name "AD-1", a chunk's source label is "AD-1.txt".
+    cited_keys = {document_key(c) for c in citations or []}
     limitations: list[dict] = []
 
     # ── evidence (already ACL-filtered by the retrieval queries) ─────────────
@@ -97,7 +102,9 @@ def build_explanation(
             "kind": "chunk",
             "source": label,
             "document_id": c.get("document_id"),
-            "cited": label in cited_labels,
+            "document_name": c.get("_doc_name") or c.get("source"),
+            "cited": any(document_key(name) in cited_keys
+                         for name in (label, c.get("_doc_name"), c.get("document_id")) if name),
             "excerpt": (c.get("text") or "")[:_EXCERPT],
             "origin": trust.get("origin", "EXTRACTED"),
             "current": trust.get("current"),
@@ -171,18 +178,31 @@ def build_explanation(
     # ── contradictions and evidence level ────────────────────────────────────
     # Conflicts come from the graph without an ACL predicate, so under access control they are withheld,
     # like the graph paths above, and only the evidence level (built from filtered evidence) is reported.
+    # Only conflicts that plausibly affect THIS answer mark it contested; all of them are still listed.
+    counted = [c for c, item in zip(chunks, evidence_items) if item["cited"]] or chunks
+    affecting, _ = filter_relevant_conflicts(
+        list(conflicts or []), question=f"{question}\n{answer}", chunks=counted,
+        max_ranked_chunks=max(1, len(counted)))
     contradictions: list[dict] = []
     if conflicts and acl_enforced:
         limitations.append({"code": "contradictions_withheld",
                             "message": "Open conflicts exist but are not shown under access control."})
     elif conflicts:
         contradictions = describe_contradictions(conflicts, evidence_items)
-        limitations.append({
-            "code": "open_contradictions",
-            "message": f"{len(contradictions)} open conflict(s) touch this answer: "
-                       + "; ".join(f"{c['status']}" for c in contradictions[:5]),
-        })
-    evidence_level = assess_evidence_level(evidence_items, contested=bool(conflicts))
+        for entry, conflict in zip(contradictions, conflicts):
+            entry["affects_answer"] = any(conflict is relevant for relevant in affecting)
+        flagged = [c for c in contradictions if c["affects_answer"]]
+        if flagged:
+            limitations.append({
+                "code": "open_contradictions",
+                "message": f"{len(flagged)} open conflict(s) affect this answer: "
+                           + "; ".join(c["status"] for c in flagged[:5]),
+            })
+    if not evidence_items and citations:
+        evidence_level = not_assessed("the answer cites community summaries or entities, not passages",
+                                      contested=bool(affecting))
+    else:
+        evidence_level = assess_evidence_level(evidence_items, contested=bool(affecting))
 
     # ── insufficient context ─────────────────────────────────────────────────
     insufficient = None

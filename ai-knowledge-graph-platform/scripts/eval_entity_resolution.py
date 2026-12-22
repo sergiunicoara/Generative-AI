@@ -8,6 +8,7 @@ Each case's entity type is passed to resolve(), and a case file's "curated_alias
     python scripts/eval_entity_resolution.py --set heldout      # held-out set written 2026-11-05
     python scripts/eval_entity_resolution.py --no-guards        # ratio-only behaviour, for comparison
     python scripts/eval_entity_resolution.py --write            # also write the results file
+    python scripts/eval_entity_resolution.py --check            # exit 1 if below the committed results
 """
 from __future__ import annotations
 
@@ -73,11 +74,24 @@ def run(path: Path = CASES, *, guards: bool = True) -> dict:
     return report
 
 
+GATED_METRICS = ("accuracy", "auto_match_precision", "auto_match_recall", "auto_match_f1")
+
+
+def regressions(report: dict, committed: dict) -> list[str]:
+    """Metrics that are lower than the committed results, or a case set that shrank."""
+    found = [f"{m}: {report[m]:.4f} < committed {committed[m]:.4f}"
+             for m in GATED_METRICS if report[m] < committed[m] - 1e-9]
+    if report["total"] < committed["total"]:
+        found.append(f"total cases: {report['total']} < committed {committed['total']}")
+    return found
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--set", choices=sorted(SETS), default="original")
     parser.add_argument("--no-guards", action="store_true")
+    parser.add_argument("--check", action="store_true", help="exit 1 if below the committed results")
     args = parser.parse_args()
     cases_path, results_path = SETS[args.set]
     report = run(cases_path, guards=not args.no_guards)
@@ -86,8 +100,13 @@ def main() -> None:
     for r in report["results"]:
         if r["error"]:
             print(f"  {r['error']:16} {r['raw_name']!r:48} expected={r['expected']} got={r['actual']} -> {r['canonical_name']!r}")
-    if args.write:
+    # Compared before --write, so writing cannot move the baseline under the check.
+    failed = (regressions(report, json.loads(results_path.read_text(encoding="utf-8")))
+              if args.check else [])
+    if args.write and not failed:
         results_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if failed:
+        sys.exit("entity resolution regressed: " + "; ".join(failed))
 
 
 if __name__ == "__main__":

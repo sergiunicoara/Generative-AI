@@ -58,7 +58,7 @@ def test_article_and_section_with_the_same_number_stay_separate():
 def test_ambiguous_reference_is_not_guessed():
     # Two different entities that both normalise to "clause 8.5.1": resolving to either would be a guess.
     registry = _registry(("Clause 8.5.1", "CLAUSE"), ("Clauza 8.5.1", "STANDARD_CLAUSE"))
-    assert registry._reference_lookup()["clause 8.5.1"] is None
+    assert registry._resolve_reference("clause 8.5.1", None) is None
     result = registry.resolve("cl. 8.5.1")
     assert result not in (("Clause 8.5.1", "CLAUSE"), ("Clauza 8.5.1", "STANDARD_CLAUSE"))
 

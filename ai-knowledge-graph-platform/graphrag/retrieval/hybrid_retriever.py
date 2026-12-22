@@ -44,6 +44,7 @@ from graphrag.retrieval.adaptive_router import AdaptiveRetrievalRouter
 from graphrag.retrieval.conflict_relevance import filter_relevant_conflicts
 from graphrag.retrieval.sufficiency import assess_retrieval_sufficiency, abstention_message
 from graphrag.retrieval.evidence_bundle import build_evidence_bundle
+from graphrag.retrieval.evidence_level import not_assessed
 from graphrag.observability.budgets import check_budget
 from graphrag.observability.correlation import tenant_context
 from graphrag.observability.cost_attribution import CostEvent, record_cost_event
@@ -458,8 +459,14 @@ class HybridRetriever:
             "score_breakdown": {}, "schema_version": None,
             "fallback": {"triggered": False, "reason": None}, "insufficient_context": None,
             "structured_query": {"intent": out["intent"], "safety": out.get("safety")},
+            "evidence_level": not_assessed(
+                "structured rows carry no authority or currency information",
+                documents=len({row.get("source_doc_id") for row in rows if row.get("source_doc_id")})),
+            "contradictions": [],
             "limitations": [{"code": "structured_template",
-                             "message": "Answered from a fixed read-only template; no text synthesis."}],
+                             "message": "Answered from a fixed read-only template; no text synthesis."},
+                            {"code": "conflicts_not_checked",
+                             "message": "Open conflicts are not looked up for template answers."}],
         }
         result.confidence = 1.0
         if query_id:
@@ -1109,6 +1116,7 @@ class HybridRetriever:
                     sufficiency=sufficiency.as_dict(), schema_version=schema_version,
                     fallback={"triggered": True, "reason": fallback_reason},
                     acl_enforced=acl_enforced, router_policy=router_policy, conflicts=conflicts,
+                    question=question,
                 )
                 result.confidence = result.explanation["confidence"]
                 _record_answer_grounding(result)
@@ -1215,6 +1223,7 @@ class HybridRetriever:
                 sufficiency=result.retrieval_sufficiency, schema_version=schema_version,
                 fallback={"triggered": False, "reason": None},
                 acl_enforced=acl_enforced, router_policy=router_policy, conflicts=conflicts,
+                question=question,
             )
             result.confidence = result.explanation["confidence"]
             _record_answer_grounding(result)

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 import structlog
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -190,21 +191,25 @@ def _normalize_ro(text: str) -> str:
 # matched this way ("furnizor" vs "supplier" share nothing), but a reference of the form <unit word> <number>
 # can: only the unit word differs, and the number is the identity. Each unit family is kept apart, because
 # "article 5" and "section 5" of a regulation are different things and must never merge.
+# Romanian words are listed without diacritics: the input is folded before matching ("secțiunea").
+# "punct"/"punctul" is left out on purpose: it can mean a clause or a bullet point, so it is not guessed.
 _REFERENCE_UNITS = {
-    "clauza": "clause", "clauze": "clause", "clause": "clause", "cl": "clause",
-    "sectiunea": "section", "sectiune": "section", "section": "section", "sec": "section",
-    "articolul": "article", "articol": "article", "article": "article", "art": "article",
+    "clauza": "clause", "clauze": "clause", "clauzei": "clause", "clause": "clause", "cl": "clause",
+    "sectiunea": "section", "sectiune": "section", "sectiunii": "section", "section": "section", "sec": "section",
+    "articolul": "article", "articolului": "article", "articol": "article", "article": "article",
+    "art": "article",
 }
 _REFERENCE = re.compile(
-    r"^\s*(clauza|clauze|clause|cl|sectiunea|sectiune|section|sec|articolul|articol|article|art)\.?\s*"
-    r"(\d+(?:[.\s]+\d+)*)\s*$",
+    r"^\s*(" + "|".join(sorted(_REFERENCE_UNITS, key=len, reverse=True)) + r")\.?\s*"
+    r"(\d+(?:[.\s]+\d+)*)\.?\s*$",
     re.IGNORECASE,
 )
 
 
 def _reference_key(text: str) -> str | None:
     """Canonical ``"<unit> <n.n.n>"`` for a clause/section/article reference, or None for anything else."""
-    match = _REFERENCE.match(text or "")
+    folded = "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
+    match = _REFERENCE.match(folded)
     if not match:
         return None
     number = ".".join(re.findall(r"\d+", match.group(2)))
@@ -379,8 +384,8 @@ class AliasRegistry:
         # Romanian-noun-stem fallback table — see _normalize_ro(). First-wins
         # (setdefault) so the earliest-seen canonical for a given stem wins.
         self._stemmed: dict[str, tuple[str, str]] = {}
-        # reference key -> canonical, or None when two canonicals share it (ambiguous, never resolved).
-        self._references: dict[str, tuple[str, str] | None] = {}
+        # reference key -> stored keys that carry it; canonicals are read live, so a remap is never stale.
+        self._references: dict[str, set[str]] = {}
         self._references_size = -1
         self._loaded = False
 
@@ -443,6 +448,7 @@ class AliasRegistry:
                               "SUPPLEMENTAL_TYPE_CERTIFICATE", "AIRWORTHINESS_APPROVAL"}
 
         self._exact.clear()
+        self._references_size = -1
         self._stemmed.clear()
         self._fuzzy_by_length.clear()
         for row in rows:
@@ -549,7 +555,7 @@ class AliasRegistry:
         # 1d. Clause / section / article reference, Romanian or English ("clauza 8.5.1" == "clause 8.5.1")
         reference = _reference_key(raw_name)
         if reference:
-            hit = self._reference_lookup().get(reference)
+            hit = self._resolve_reference(reference, entity_type)
             if hit:
                 log.debug("alias_registry.reference_match", raw=raw_name, canonical=hit[0])
                 return _match(hit, "exact")
@@ -670,6 +676,7 @@ class AliasRegistry:
                 skipped += 1
                 continue
             self._exact[key] = pair
+            self._references_size = -1
             applied += 1
         if applied:
             self._rebuild_fuzzy_index()
@@ -725,6 +732,7 @@ class AliasRegistry:
             confidence=confidence,
         )
         self._exact[_normalize(raw_value)] = (canonical_name, canonical_type)
+        self._references_size = -1
         self._stemmed.setdefault(_normalize_ro(raw_value), (canonical_name, canonical_type))
         self._index_fuzzy_key(_normalize(raw_value))
         log.info(
@@ -755,20 +763,29 @@ class AliasRegistry:
             if key not in bucket:
                 bucket.append(key)
 
-    def _reference_lookup(self) -> dict[str, tuple[str, str] | None]:
-        """Index of reference keys, rebuilt lazily when the registry grows (same pattern as the fuzzy index)."""
+    def _reference_lookup(self) -> dict[str, set[str]]:
+        """Reference key -> stored keys, rebuilt when the registry grows or is explicitly invalidated.
+
+        Both the stored key and the canonical name are indexed: stored keys lose diacritics entirely
+        ("Secțiunea 4" is stored as "sec iunea 4"), so a Romanian canonical is only found by its name.
+        """
         if self._references_size != len(self._exact):
-            index: dict[str, tuple[str, str] | None] = {}
+            index: dict[str, set[str]] = {}
             for stored_key, canonical in self._exact.items():
-                ref = _reference_key(stored_key)
-                if ref is None:
-                    continue
-                if ref in index and index[ref] != canonical:
-                    index[ref] = None          # two different entities share this reference: do not guess
-                else:
-                    index.setdefault(ref, canonical)
+                for text in (stored_key, canonical[0]):
+                    ref = _reference_key(text)
+                    if ref:
+                        index.setdefault(ref, set()).add(stored_key)
             self._references, self._references_size = index, len(self._exact)
         return self._references
+
+    def _resolve_reference(self, reference: str, entity_type: str | None) -> tuple[str, str] | None:
+        """The one entity of a compatible type that carries ``reference``; None when none or several do."""
+        found = {
+            self._exact[k] for k in self._reference_lookup().get(reference, ()) if k in self._exact
+        }
+        matching = {pair for pair in found if _same_type(entity_type, pair[1])}
+        return next(iter(matching)) if len(matching) == 1 else None
 
     def _index_fuzzy_key(self, key: str) -> None:
         """Add a newly registered key without rebuilding the whole index."""

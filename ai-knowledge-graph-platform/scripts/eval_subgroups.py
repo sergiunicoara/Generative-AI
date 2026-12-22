@@ -2,6 +2,7 @@
 
     python scripts/eval_subgroups.py            # print
     python scripts/eval_subgroups.py --write    # also write evals/subgroup_report.json
+    python scripts/eval_subgroups.py --check    # exit 1 if an overall rate is below the committed report
 
 Sources: evals/last_run.json (golden set, by question type), evals/routing_eval_results.json is not re-derived;
 the routing cases are re-scored with the deterministic router (by expected class and by set), and
@@ -57,9 +58,33 @@ def build() -> dict:
             "note": "Descriptive only. Small groups have wide intervals; a flag means 'look here', not 'broken'."}
 
 
+def _overall_rates(report: dict) -> dict[str, float]:
+    rates = {}
+    for name, section in report.items():
+        if not isinstance(section, dict):
+            continue
+        for label, sub in (section if "groups" not in section else {name: section}).items():
+            if sub:
+                rates[label] = sub["overall_rate"]
+    return rates
+
+
+def regressions(report: dict, committed: dict) -> list[str]:
+    """Sections whose overall rate dropped, or that disappeared. Small groups are reported, not gated."""
+    now = _overall_rates(report)
+    found = []
+    for label, before in _overall_rates(committed).items():
+        if label not in now:
+            found.append(f"{label}: missing")
+        elif now[label] < before - 1e-9:
+            found.append(f"{label}: {now[label]} < committed {before}")
+    return found
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
+    parser.add_argument("--check", action="store_true", help="exit 1 if below the committed report")
     args = parser.parse_args()
     report = build()
     for name, section in report.items():
@@ -70,8 +95,11 @@ def main() -> None:
             if not sub:
                 continue
             print(f"{label}: overall={sub['overall_rate']} n={sub['n']} flagged={sub['flagged']} max_gap={sub['max_gap']}")
-    if args.write:
+    failed = regressions(report, _load("subgroup_report.json") or {}) if args.check else []
+    if args.write and not failed:
         (EVALS / "subgroup_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if failed:
+        sys.exit("subgroup rates regressed: " + "; ".join(failed))
 
 
 if __name__ == "__main__":

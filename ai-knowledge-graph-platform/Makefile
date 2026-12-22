@@ -175,7 +175,7 @@ eval-offline:   ## Offline evals and checks (no LLM, no cost): ER linkage, subgr
 bench:          ## One-command, no-cost reproduction of the offline numbers (no LLM, Neo4j or network; writes nothing)
 	$(PYTHON) scripts/validate_eval_datasets.py
 	$(PYTHON) scripts/run_capability_eval.py
-	$(PYTHON) scripts/eval_entity_resolution.py --set original
-	$(PYTHON) scripts/eval_entity_resolution.py --set heldout
-	$(PYTHON) scripts/eval_subgroups.py
+	$(PYTHON) scripts/eval_entity_resolution.py --set original --check
+	$(PYTHON) scripts/eval_entity_resolution.py --set heldout --check
+	$(PYTHON) scripts/eval_subgroups.py --check
 	@echo "bench: offline checks passed. Retrieval, ablation and answer-quality numbers need Neo4j and a paid model and are NOT run here."
